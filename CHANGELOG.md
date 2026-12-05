@@ -1,3 +1,9 @@
+## 11.8-6.0.0pre 2026-11-15 <code at nfrastack dot com>
+
+   ### Added
+      - NFX
+      - MariaDB 11.8.10
+
 ## 11.8-5.1.5 2026-11-15 <code at nfrastack dot com>
 
    ### Added
