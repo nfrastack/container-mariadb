@@ -1,0 +1,631 @@
+# SPDX-FileCopyrightText: © 2026 Nfrastack <code@nfrastack.com>
+#
+# SPDX-License-Identifier: MIT
+
+[init]
+name = 10-mariadb
+manifest_version = 1
+run = sequential
+
+[step.ensure-dirs]
+op = create_folder
+path = ${CONFIG_PATH},${DATA_PATH},${SOCKET_PATH},${LOG_PATH},${CERT_PATH}
+owner = mariadb:mariadb
+mode = 770
+on-fail = exit
+
+[if:DATA_PATH!=/var/lib/mariadb]
+[step.datadir-link]
+op = symlink
+src = ${DATA_PATH%/}
+dest = /var/lib/mariadb
+on-fail = exit
+
+[step.load-secrets]
+op = transform_var
+from = file
+vars = MYSQL_DATABASE,MYSQL_PASSWORD,MYSQL_ROOT_PASSWORD,MYSQL_USER,MARIADB_DATABASE,MARIADB_PASSWORD,MARIADB_ROOT_PASSWORD,MARIADB_USER,ROOT_PASS
+on-fail = exit
+
+[step.alias-root]
+[if:MYSQL_ROOT_PASSWORD!=]
+op = env
+set = ROOT_PASS=${MYSQL_ROOT_PASSWORD}
+
+[step.alias-root-mariadb]
+[if:MARIADB_ROOT_PASSWORD!=]
+op = env
+set = ROOT_PASS=${MARIADB_ROOT_PASSWORD}
+
+[step.mysql-pwd]
+op = env
+set = MYSQL_PWD=${ROOT_PASS}
+
+[step.alias-db]
+[if:MYSQL_DATABASE!=]
+op = env
+set = DB_NAME=${MYSQL_DATABASE}
+
+[step.alias-db-mariadb]
+[if:MARIADB_DATABASE!=]
+op = env
+set = DB_NAME=${MARIADB_DATABASE}
+
+[step.alias-user]
+[if:MYSQL_USER!=]
+op = env
+set = DB_USER=${MYSQL_USER}
+
+[step.alias-user-mariadb]
+[if:MARIADB_USER!=]
+op = env
+set = DB_USER=${MARIADB_USER}
+
+[step.alias-pass]
+[if:MYSQL_PASSWORD!=]
+op = env
+set = DB_PASS=${MYSQL_PASSWORD}
+
+[step.alias-pass-mariadb]
+[if:MARIADB_PASSWORD!=]
+op = env
+set = DB_PASS=${MARIADB_PASSWORD}
+
+[step.promote-db]
+[if:DB_NAME!=]
+[if:DB01_NAME=]
+op = env
+set = DB01_NAME=${DB_NAME}
+
+[step.promote-user]
+[if:DB_USER!=]
+[if:DB01_USER=]
+op = env
+set = DB01_USER=${DB_USER}
+
+[step.promote-pass]
+[if:DB_PASS!=]
+[if:DB01_PASS=]
+op = env
+set = DB01_PASS=${DB_PASS}
+
+[step.render-mycnf]
+op = write_file
+file = /etc/my.cnf
+owner = root:mariadb
+mode = 0644
+text = !includedir ${CONFIG_PATH%/}/
+on-fail = exit
+
+[if:file:${CONFIG_PATH%/}/00-core.cnf=missing]
+[step.install-core]
+op = install
+src = /container/data/mariadb/core.cnf
+dest = ${CONFIG_PATH%/}/00-core.cnf
+owner = mariadb:mariadb
+mode = 0644
+on-fail = exit
+
+[if:CONFIG_PROFILE=blank]
+[if:file:${CONFIG_PATH%/}/${CONFIG_FILE}=missing]
+[step.profile-blank]
+op = install
+src = /container/data/mariadb/core.cnf
+dest = ${CONFIG_PATH%/}/${CONFIG_FILE}
+owner = mariadb:mariadb
+mode = 0644
+on-fail = exit
+
+[if:CONFIG_PROFILE=standard]
+[if:file:${CONFIG_PATH%/}/${CONFIG_FILE}=missing]
+[step.profile-standard]
+op = install
+src = /container/data/mariadb/standard.cnf
+dest = ${CONFIG_PATH%/}/${CONFIG_FILE}
+owner = mariadb:mariadb
+mode = 0644
+on-fail = exit
+
+[if:CONFIG_PROFILE=default]
+[if:file:${CONFIG_PATH%/}/${CONFIG_FILE}=missing]
+[step.profile-default]
+op = install
+src = /container/data/mariadb/default.cnf
+dest = ${CONFIG_PATH%/}/${CONFIG_FILE}
+owner = mariadb:mariadb
+mode = 0644
+on-fail = exit
+
+[if:CONFIG_PROFILE=none]
+[if:file:${CONFIG_PATH%/}/${CONFIG_FILE}=missing]
+[step.profile-none]
+op = install
+src = /container/data/mariadb/default.cnf
+dest = ${CONFIG_PATH%/}/${CONFIG_FILE}
+owner = mariadb:mariadb
+mode = 0644
+on-fail = exit
+
+[step.log-defaults]
+op = env
+set = LOG_ERROR_PATH=/dev/null
+set = GENERAL_LOG_PATH=/dev/null
+set = SLOW_QUERY_LOG_PATH=/dev/null
+
+[step.log-flags]
+op = transform_var
+from = bool
+as = onezero
+vars = ENABLE_LOG_GENERAL_QUERY,ENABLE_LOG_SLOW_QUERY
+on-fail = exit
+
+[step.log-error-path]
+[if:ENABLE_LOG_ERROR=true]
+op = env
+set = LOG_ERROR_PATH=${LOG_PATH%/}/${LOG_FILE_ERROR}
+
+[step.log-general-path]
+[if:ENABLE_LOG_GENERAL_QUERY=true]
+op = env
+set = GENERAL_LOG_PATH=${LOG_PATH%/}/${LOG_FILE_GENERAL_QUERY}
+
+[step.log-slow-path]
+[if:ENABLE_LOG_SLOW_QUERY=true]
+op = env
+set = SLOW_QUERY_LOG_PATH=${LOG_PATH%/}/${LOG_FILE_SLOW_QUERY}
+
+[step.render-core]
+op = render_template
+src = /container/data/mariadb/core.cnf
+dest = ${CONFIG_PATH%/}/00-core.cnf
+vars = SOCKET_PATH,SOCKET_FILE,LISTEN_PORT,DATA_PATH,DB_CHARACTER_SET,DB_COLLATION,LOG_ERROR_PATH,LOG_LEVEL,ENABLE_LOG_GENERAL_QUERY,GENERAL_LOG_PATH,ENABLE_LOG_SLOW_QUERY,SLOW_QUERY_LOG_PATH
+on-fail = exit
+
+[step.schema-upgrade]
+op = exec
+command = nfx mariadb schema-upgrade
+timeout = 300s
+on-fail = exit
+
+[if:file:${DATA_PATH%/}/mysql=missing]
+[step.init-db]
+op = exec
+run-as = mariadb
+command = mariadb-install-db --user=mariadb --basedir=/usr --datadir=${DATA_PATH%/} --defaults-file=/etc/my.cnf --auth-root-authentication-method=normal
+timeout = 300s
+on-fail = exit
+
+[if:file:${DATA_PATH%/}/mysql=missing]
+[step.require-root]
+op = require
+var = ROOT_PASS
+message = ROOT_PASS is required for fresh MariaDB installs (set a root password)
+on-fail = exit
+
+[if:ROOT_PASS!=]
+[if:file:${DATA_PATH%/}/mysql=missing]
+[step.root-sql]
+op = write_file
+file = /run/mariadb/init-root.sql
+owner = mariadb:mariadb
+text = USE mysql;
+text = DELETE FROM mysql.user WHERE User='';
+text = FLUSH PRIVILEGES;
+text = GRANT ALL ON *.* TO 'root'@'%' identified by '${ROOT_PASS}' WITH GRANT OPTION;
+text = GRANT ALL ON *.* TO 'root'@'127.0.0.1' identified by '${ROOT_PASS}' WITH GRANT OPTION;
+text = GRANT ALL ON *.* TO 'root'@'localhost' identified by '${ROOT_PASS}' WITH GRANT OPTION;
+text = SET PASSWORD FOR 'root'@'127.0.0.1'=PASSWORD('${ROOT_PASS}');
+text = SET PASSWORD FOR 'root'@'localhost'=PASSWORD('${ROOT_PASS}');
+text = SET PASSWORD FOR 'root'@'%'=PASSWORD('${ROOT_PASS}');
+text = DROP DATABASE IF EXISTS test;
+on-fail = exit
+
+[if:ROOT_PASS!=]
+[if:file:${DATA_PATH%/}/mysql=missing]
+[step.root-bootstrap]
+op = exec
+run-as = mariadb
+command = mariadbd --bootstrap --skip-name-resolve --skip-networking=on --user=mariadb
+stdin = /run/mariadb/init-root.sql
+timeout = 120s
+on-fail = exit
+
+[step.rotate-sql]
+op = write_file
+file = /run/mariadb/rotate-root.sql
+owner = mariadb:mariadb
+text = FLUSH PRIVILEGES;
+text = ALTER USER 'root'@'localhost' IDENTIFIED BY '${ROOT_PASS}';
+text = ALTER USER 'root'@'127.0.0.1' IDENTIFIED BY '${ROOT_PASS}';
+text = ALTER USER 'root'@'%' IDENTIFIED BY '${ROOT_PASS}';
+on-fail = exit
+
+[step.rotate-temp-start]
+op = exec
+run-as = mariadb
+background = true
+command = mariadbd --defaults-file=/etc/my.cnf --skip-name-resolve --skip-networking=on --skip-grant-tables --user=mariadb
+timeout = 30s
+on-fail = exit
+
+[step.rotate-temp-wait]
+op = exec
+command = nfx wait socket ${SOCKET_PATH%/}/${SOCKET_FILE}
+timeout = 60s
+on-fail = exit
+
+[step.rotate-apply]
+op = exec
+run-as = mariadb
+command = mariadb --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot -e "source /run/mariadb/rotate-root.sql"
+timeout = 120s
+on-fail = exit
+
+[step.rotate-pwd]
+op = env
+set = MYSQL_PWD=${ROOT_PASS}
+
+[step.rotate-stop]
+op = exec
+run-as = mariadb
+command = mariadb-admin --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot shutdown
+timeout = 60s
+on-fail = warn
+
+[step.rotate-cleanup]
+op = remove
+path = /run/mariadb/rotate-root.sql
+on-fail = warn
+
+[if:ROOT_PASS!=]
+[step.root-cleanup]
+op = remove
+path = /run/mariadb/init-root.sql
+on-fail = warn
+
+[step.map-secrets-range]
+op = transform_var
+from = file
+vars = DB01_NAME,DB01_USER,DB01_PASS,DB02_NAME,DB02_USER,DB02_PASS,DB03_NAME,DB03_USER,DB03_PASS,DB04_NAME,DB04_USER,DB04_PASS,DB05_NAME,DB05_USER,DB05_PASS,DB06_NAME,DB06_USER,DB06_PASS,DB07_NAME,DB07_USER,DB07_PASS,DB08_NAME,DB08_USER,DB08_PASS,DB09_NAME,DB09_USER,DB09_PASS,DB10_NAME,DB10_USER,DB10_PASS,DB11_NAME,DB11_USER,DB11_PASS,DB12_NAME,DB12_USER,DB12_PASS,DB13_NAME,DB13_USER,DB13_PASS,DB14_NAME,DB14_USER,DB14_PASS,DB15_NAME,DB15_USER,DB15_PASS,DB16_NAME,DB16_USER,DB16_PASS,DB17_NAME,DB17_USER,DB17_PASS,DB18_NAME,DB18_USER,DB18_PASS,DB19_NAME,DB19_USER,DB19_PASS,DB20_NAME,DB20_USER,DB20_PASS
+on-fail = exit
+
+[if:CREATE_DB=true]
+[step.alias-single-db]
+op = env
+set = SINGLE_DB=${DB_NAME}
+
+[if:CREATE_DB=true]
+[step.create-header]
+op = write_file
+file = /run/mariadb/init-create.sql
+owner = mariadb:mariadb
+mode = 0600
+text = USE mysql;
+on-fail = exit
+
+[if:CREATE_DB=true]
+[step.create-loop]
+op = loop
+from = scan:^DB[0-9]{2}_NAME$
+item = CDBN
+[step.create-loop.body.ns]
+op = env
+set = _P=${CDBN%%_NAME}
+[step.create-loop.body.grants]
+op = write_file
+file = /run/mariadb/init-create.sql
+append = true
+text = CREATE DATABASE IF NOT EXISTS `${CDBN.VALUE}` CHARACTER SET ${DB_CHARACTER_SET} COLLATE ${DB_COLLATION};
+[step.create-loop.body.grants-user]
+[if:${_P}_USER!=]
+[if:${_P}_PASS!=]
+op = write_file
+file = /run/mariadb/init-create.sql
+append = true
+text = GRANT ALL ON `${CDBN.VALUE}`.* TO '${${_P}_USER}'@'%' IDENTIFIED BY '${${_P}_PASS}';
+[step.create-loop.body.grants-local]
+[if:${_P}_USER!=]
+[if:${_P}_PASS!=]
+op = write_file
+file = /run/mariadb/init-create.sql
+append = true
+text = GRANT ALL ON `${CDBN.VALUE}`.* TO '${${_P}_USER}'@'127.0.0.1' IDENTIFIED BY '${${_P}_PASS}';
+text = GRANT ALL ON `${CDBN.VALUE}`.* TO '${${_P}_USER}'@'localhost' IDENTIFIED BY '${${_P}_PASS}';
+text = FLUSH PRIVILEGES;
+
+[if:CREATE_DB=true]
+[step.create-temp-start]
+op = exec
+run-as = mariadb
+background = true
+command = mariadbd --defaults-file=/etc/my.cnf --skip-name-resolve --skip-networking=on --user=mariadb
+timeout = 30s
+on-fail = exit
+[if:CREATE_DB=true]
+[step.create-temp-wait]
+op = exec
+command = nfx wait socket ${SOCKET_PATH%/}/${SOCKET_FILE}
+timeout = 60s
+on-fail = exit
+[if:CREATE_DB=true]
+[step.create-sql-exec]
+op = exec
+run-as = mariadb
+command = mariadb --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot -e "source /run/mariadb/init-create.sql"
+timeout = 120s
+on-fail = exit
+[if:CREATE_DB=true]
+[step.create-temp-stop]
+op = exec
+run-as = mariadb
+command = mariadb-admin --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot shutdown
+timeout = 60s
+on-fail = warn
+
+[if:CREATE_DB=true]
+[step.create-cleanup]
+op = remove
+path = /run/mariadb/init-create.sql
+on-fail = warn
+
+[if:CONTAINER_ENABLE_MONITORING=true]
+[if:CONTAINER_MONITORING_BACKEND=zabbix]
+[if:MONITOR_PASSWORD!=]
+[step.monitoring-sql]
+op = write_file
+file = /run/mariadb/init-monitor.sql
+owner = mariadb:mariadb
+mode = 0600
+text = USE mysql;
+text = DELETE FROM mysql.user WHERE User='zbx_monitor';
+text = FLUSH PRIVILEGES;
+text = CREATE USER 'zbx_monitor'@'%' IDENTIFIED BY '${MONITOR_PASSWORD}';
+text = CREATE USER 'zbx_monitor'@'127.0.0.1' IDENTIFIED BY '${MONITOR_PASSWORD}';
+text = CREATE USER 'zbx_monitor'@'localhost' IDENTIFIED BY '${MONITOR_PASSWORD}';
+text = FLUSH PRIVILEGES;
+text = GRANT REPLICATION CLIENT,PROCESS,SHOW DATABASES,SHOW VIEW ON *.* TO 'zbx_monitor'@'%';
+text = GRANT REPLICATION CLIENT,PROCESS,SHOW DATABASES,SHOW VIEW ON *.* TO 'zbx_monitor'@'127.0.0.1';
+text = GRANT REPLICATION CLIENT,PROCESS,SHOW DATABASES,SHOW VIEW ON *.* TO 'zbx_monitor'@'localhost';
+on-fail = exit
+
+[if:CONTAINER_ENABLE_MONITORING=true]
+[if:CONTAINER_MONITORING_BACKEND=zabbix]
+[if:MONITOR_PASSWORD!=]
+[step.monitoring-temp-start]
+op = exec
+run-as = mariadb
+background = true
+command = mariadbd --defaults-file=/etc/my.cnf --skip-name-resolve --skip-networking=on --user=mariadb
+timeout = 30s
+on-fail = exit
+[if:CONTAINER_ENABLE_MONITORING=true]
+[if:CONTAINER_MONITORING_BACKEND=zabbix]
+[if:MONITOR_PASSWORD!=]
+[step.monitoring-temp-wait]
+op = exec
+command = nfx wait socket ${SOCKET_PATH%/}/${SOCKET_FILE}
+timeout = 60s
+on-fail = exit
+[if:CONTAINER_ENABLE_MONITORING=true]
+[if:CONTAINER_MONITORING_BACKEND=zabbix]
+[if:MONITOR_PASSWORD!=]
+[step.monitoring-sql-exec]
+op = exec
+run-as = mariadb
+command = mariadb --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot -e "source /run/mariadb/init-monitor.sql"
+timeout = 120s
+on-fail = exit
+[if:CONTAINER_ENABLE_MONITORING=true]
+[if:CONTAINER_MONITORING_BACKEND=zabbix]
+[if:MONITOR_PASSWORD!=]
+[step.monitoring-temp-stop]
+op = exec
+run-as = mariadb
+command = mariadb-admin --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot shutdown
+timeout = 60s
+on-fail = warn
+
+[if:CONTAINER_ENABLE_MONITORING=true]
+[if:CONTAINER_MONITORING_BACKEND=zabbix]
+[if:MONITOR_PASSWORD!=]
+[step.monitoring-cleanup]
+op = remove
+path = /run/mariadb/init-monitor.sql
+on-fail = warn
+
+[if:CONTAINER_ENABLE_MONITORING=true]
+[if:CONTAINER_MONITORING_BACKEND=zabbix]
+[if:MONITOR_PASSWORD!=]
+[step.monitoring-config]
+op = write_file
+file = ${ZABBIX_CONFIG_PATH%/}/${ZABBIX_CONFIG_FILE}.d/mariadb.conf
+text = # Zabbix MariaDB Configuration - Automatically Generated
+text = [mysqld]
+text = Plugins.Mysql.Sessions.toi.Uri=unix:${SOCKET_PATH%/}/${SOCKET_FILE}
+text = Plugins.Mysql.Sessions.toi.User=zbx_monitor
+text = Plugins.Mysql.Sessions.toi.Password=${MONITOR_PASSWORD}
+on-fail = warn
+
+[if:CONTAINER_ENABLE_MONITORING=true]
+[if:CONTAINER_MONITORING_BACKEND=zabbix]
+[if:MONITOR_PASSWORD=]
+[step.monitoring-nopass]
+op = message
+level = warn
+text = Monitoring enabled but MONITOR_PASSWORD is empty - skipping Zabbix user setup (set MONITOR_PASSWORD to enable)
+
+[step.map-restore-vars]
+op = transform_var
+from = file
+vars = DB01_RESTORE_FILE,DB01_RESTORE_MODE,DB02_RESTORE_FILE,DB02_RESTORE_MODE,DB03_RESTORE_FILE,DB03_RESTORE_MODE,DB04_RESTORE_FILE,DB04_RESTORE_MODE,DB05_RESTORE_FILE,DB05_RESTORE_MODE,DB06_RESTORE_FILE,DB06_RESTORE_MODE,DB07_RESTORE_FILE,DB07_RESTORE_MODE,DB08_RESTORE_FILE,DB08_RESTORE_MODE,DB09_RESTORE_FILE,DB09_RESTORE_MODE,DB10_RESTORE_FILE,DB10_RESTORE_MODE,DB11_RESTORE_FILE,DB11_RESTORE_MODE,DB12_RESTORE_FILE,DB12_RESTORE_MODE,DB13_RESTORE_FILE,DB13_RESTORE_MODE,DB14_RESTORE_FILE,DB14_RESTORE_MODE,DB15_RESTORE_FILE,DB15_RESTORE_MODE,DB16_RESTORE_FILE,DB16_RESTORE_MODE,DB17_RESTORE_FILE,DB17_RESTORE_MODE,DB18_RESTORE_FILE,DB18_RESTORE_MODE,DB19_RESTORE_FILE,DB19_RESTORE_MODE,DB20_RESTORE_FILE,DB20_RESTORE_MODE
+on-fail = exit
+
+[step.restore-loop]
+op = loop
+from = scan:^DB[0-9]{2}_RESTORE_FILE$
+item = RSTF
+[step.restore-loop.body.ns]
+op = env
+set = _P=${RSTF%%_RESTORE_FILE}
+[step.restore-loop.body.mode]
+op = env
+set = _RMODE=once
+[step.restore-loop.body.mode-global]
+[if:RESTORE_MODE=always]
+op = env
+set = _RMODE=always
+[step.restore-loop.body.mode-global-force]
+[if:RESTORE_MODE=force]
+op = env
+set = _RMODE=always
+[step.restore-loop.body.mode-always]
+[if:${_P}_RESTORE_MODE=always]
+op = env
+set = _RMODE=always
+[step.restore-loop.body.mode-force]
+[if:${_P}_RESTORE_MODE=force]
+op = env
+set = _RMODE=always
+[step.restore-loop.body.check-name]
+[if:${_P}_NAME=]
+op = message
+level = error
+text = Restore file '${RSTF.VALUE}' has no matching DB name - set DBxx_NAME (skipping)
+[step.restore-loop.body.check-file]
+[if:file:${RSTF.VALUE}=missing]
+op = message
+level = error
+text = Restore file '${RSTF.VALUE}' not found for database '${${_P}_NAME}' (skipping)
+[step.restore-loop.body.temp-start-once]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:file:${DATA_PATH%/}/.restore_${${_P}_NAME}=missing]
+[if:_RMODE=once]
+op = exec
+run-as = mariadb
+background = true
+command = mariadbd --defaults-file=/etc/my.cnf --skip-name-resolve --skip-networking=on --user=mariadb
+timeout = 30s
+on-fail = exit
+[step.restore-loop.body.temp-wait-once]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:file:${DATA_PATH%/}/.restore_${${_P}_NAME}=missing]
+[if:_RMODE=once]
+op = exec
+command = nfx wait socket ${SOCKET_PATH%/}/${SOCKET_FILE}
+timeout = 120s
+on-fail = exit
+[step.restore-loop.body.create-db-once]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:file:${DATA_PATH%/}/.restore_${${_P}_NAME}=missing]
+[if:_RMODE=once]
+op = write_file
+file = /run/mariadb/init-restore-dbs.sql
+owner = mariadb:mariadb
+mode = 0640
+append = true
+text = CREATE DATABASE IF NOT EXISTS "${${_P}_NAME}" CHARACTER SET ${DB_CHARACTER_SET} COLLATE ${DB_COLLATION};
+on-fail = exit
+[step.restore-loop.body.create-db-exec-once]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:file:${DATA_PATH%/}/.restore_${${_P}_NAME}=missing]
+[if:_RMODE=once]
+op = exec
+run-as = mariadb
+command = mariadb --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot -e "source /run/mariadb/init-restore-dbs.sql"
+timeout = 60s
+on-fail = exit
+[step.restore-loop.body.restore-sql-once]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:file:${DATA_PATH%/}/.restore_${${_P}_NAME}=missing]
+[if:_RMODE=once]
+op = exec
+run-as = mariadb
+command = mariadb --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot ${${_P}_NAME} -e "source ${RSTF.VALUE}"
+timeout = 600s
+on-fail = exit
+[step.restore-loop.body.temp-stop-once]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:file:${DATA_PATH%/}/.restore_${${_P}_NAME}=missing]
+[if:_RMODE=once]
+op = exec
+run-as = mariadb
+command = mariadb-admin --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot shutdown
+timeout = 60s
+on-fail = warn
+[step.restore-loop.body.mark-once]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:file:${DATA_PATH%/}/.restore_${${_P}_NAME}=missing]
+[if:_RMODE=once]
+op = touch
+file = ${DATA_PATH%/}/.restore_${${_P}_NAME}
+on-fail = warn
+[step.restore-loop.body.temp-start-always]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:_RMODE=always]
+op = exec
+run-as = mariadb
+background = true
+command = mariadbd --defaults-file=/etc/my.cnf --skip-name-resolve --skip-networking=on --user=mariadb
+timeout = 30s
+on-fail = exit
+[step.restore-loop.body.temp-wait-always]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:_RMODE=always]
+op = exec
+command = nfx wait socket ${SOCKET_PATH%/}/${SOCKET_FILE}
+timeout = 120s
+on-fail = exit
+[step.restore-loop.body.create-db-always]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:_RMODE=always]
+op = write_file
+file = /run/mariadb/init-restore-dbs.sql
+owner = mariadb:mariadb
+mode = 0640
+append = true
+text = CREATE DATABASE IF NOT EXISTS "${${_P}_NAME}" CHARACTER SET ${DB_CHARACTER_SET} COLLATE ${DB_COLLATION};
+on-fail = exit
+[step.restore-loop.body.create-db-exec-always]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:_RMODE=always]
+op = exec
+run-as = mariadb
+command = mariadb --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot -e "source /run/mariadb/init-restore-dbs.sql"
+timeout = 60s
+on-fail = exit
+[step.restore-loop.body.restore-sql-always]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:_RMODE=always]
+op = exec
+run-as = mariadb
+command = mariadb --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot ${${_P}_NAME} -e "source ${RSTF.VALUE}"
+timeout = 600s
+on-fail = exit
+[step.restore-loop.body.temp-stop-always]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:_RMODE=always]
+op = exec
+run-as = mariadb
+command = mariadb-admin --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot shutdown
+timeout = 60s
+on-fail = warn
+[step.restore-loop.body.mark-always]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:_RMODE=always]
+op = touch
+file = ${DATA_PATH%/}/.restore_${${_P}_NAME}
+on-fail = warn
