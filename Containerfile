@@ -18,24 +18,38 @@ LABEL \
         org.opencontainers.image.licenses="MIT"
 
 ARG \
-    MARIADB_VERSION="11.4.12" \
+    MARIADB_VERSION="11.4.14" \
     MARIADB_REPO_URL="https://github.com/mariadb/server" \
     MYSQLTUNER_REPO_URL="https://github.com/major/MySQLTuner-perl" \
-    MYSQLTUNER_VERSION="v2.6.0"
+    MYSQLTUNER_VERSION="v2.6.0" \
+    GIT_SHA
 
 COPY CHANGELOG.md /usr/src/container/CHANGELOG.md
 COPY LICENSE /usr/src/container/LICENSE
 COPY README.md /usr/src/container/README.md
 
 ENV \
-    S6_SERVICES_GRACETIME=60000 \
-    CONTAINER_ENABLE_SCHEDULING=TRUE \
     IMAGE_NAME="nfrastack/mariadb" \
     IMAGE_REPO_URL="https://github.com/nfrastack/container-mariadb/"
 
 EXPOSE 3306
 
+COPY plugins /usr/src/plugins
+
 RUN echo "" && \
+    set -a && \
+    eval "$(nfx info)" && \
+    BUILD_ENV=" \
+                container/CONTAINER_ENABLE_SCHEDULING=TRUE \
+                container/CONTAINER_ENABLE_LOGROTATE=TRUE \
+            " && \
+    nfx build log image && \
+    nfx package build go buildtime && \
+    mkdir -p /container/nfx/plugins/mariadb && \
+    cd /usr/src/plugins/mariadb-schema-upgrade && \
+    CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /container/nfx/plugins/mariadb/schema-upgrade . && \
+    cd / && \
+    rm -rf /usr/local/go /usr/local/bin/go /root/go /root/.cache/go-build && \
     MARIADB_BUILD_DEPS_ALPINE=" \
                                 alpine-sdk \
                                 asciidoc \
@@ -67,6 +81,7 @@ RUN echo "" && \
                                libcurl \
                                libstdc++ \
                                libxml2 \
+                               pcre2 \
                                proj \
                                pwgen \
                             " \
@@ -78,23 +93,22 @@ RUN echo "" && \
                                " \
                                && \
     \
-    source /container/base/functions/container/build && \
-    container_build_log image && \
-    create_user mariadb 3306 mariadb 3306 /dev/null && \
-    add_user_group zabbix mariadb && \
-    package update && \
-    package upgrade && \
-    package install \
+    nfx user add --uid 3306 --gid 3306 --group mariadb --home /dev/null --shell /sbin/nologin mariadb && \
+    nfx package update && \
+    nfx package upgrade && \
+    nfx package install \
                         MARIADB_BUILD_DEPS \
                         MARIADB_RUN_DEPS \
                         MYSQLTUNER_RUN_DEPS \
                         && \
-    clone_git_repo "${MARIADB_REPO_URL}" "mariadb-${MARIADB_VERSION}" && \
+    nfx build repo clone "${MARIADB_REPO_URL}" "mariadb-${MARIADB_VERSION}" /usr/src/mariadb && \
+    cd /usr/src/mariadb && \
     sed -i 's/END()/ENDIF()/' libmariadb/cmake/ConnectorName.cmake && \
     sed -i "\@#include <string>@a#include <cstdint>" wsrep-lib/include/wsrep/provider_options.hpp && \
     mkdir -p /tmp/_ && \
     cmake . \
         -DCMAKE_BUILD_TYPE=MinSizeRel \
+        -DWITHOUT_ABI_CHECK=ON \
         -DCOMMON_C_FLAGS="-O3 -s -fno-omit-frame-pointer -pipe" \
         -DCOMMON_CXX_FLAGS="-O3 -s -fno-omit-frame-pointer -pipe" \
         -DCMAKE_INSTALL_PREFIX=/usr \
@@ -172,25 +186,33 @@ RUN echo "" && \
         -DWITH_VALGRIND=OFF \
         -DWITH_ZLIB=system \
         && \
-    make -j $(( $(nproc) > 1 ? $(nproc) - 1 : 1 )) && \
+    make -j$(getconf _NPROCESSORS_ONLN) && \
     make install && \
-    mkdir -p /etc/mariadb && \
-    chown mariadb:mariadb /etc/mariadb && \
-    container_build_log add "MariaDB" "${MARIADB_VERSION}" "${MARIADB_REPO_URL}" && \
-    \
-    clone_git_repo "${MYSQLTUNER_REPO_URL}" "${MYSQLTUNER_VERSION}" && \
+    strip /usr/bin/mariadbd && \
+    strip /usr/lib/mariadb/plugin/*.so && \
+    cd / && \
+    nfx file create-folder --owner mariadb:mariadb /etc/mariadb && \
+    nfx build log add "MariaDB" "${MARIADB_VERSION}" "${MARIADB_REPO_URL}" && \
+    nfx build repo clone "${MYSQLTUNER_REPO_URL}" "${MYSQLTUNER_VERSION}" /usr/src/mysqltuner && \
+    cd /usr/src/mysqltuner && \
     mkdir -p /usr/share/mysqltuner && \
     cp -R basic_passwords.txt /usr/share/mysqltuner && \
     cp -R vulnerabilities.csv /usr/share/mysqltuner && \
     mv mysqltuner.pl /usr/local/bin/mysqltuner && \
     chmod +x /usr/local/bin/mysqltuner && \
-    container_build_log add "MySQLTuner" "${MYSQLTUNER_VERSION}" "${MYSQLTUNER_REPO_URL}" && \
-    package remove \
-                    MARIADB_BUILD_DEPS \
-                    && \
-    package cleanup && \
+    cd / && \
+    nfx build log add "MySQLTuner" "${MYSQLTUNER_VERSION}" "${MYSQLTUNER_REPO_URL}" && \
+    nfx package remove \
+                        MARIADB_BUILD_DEPS \
+                        && \
+    nfx package cleanup && \
+    nfx build sbom snapshot && \
     rm -rf \
-            /usr/bin/{mysql_client_test,mysqltest} \
-            /usr/{data,mysql-test,sql-bench}
+        /usr/bin/mysql_client_test \
+        /usr/bin/mysqltest \
+        /usr/data \
+        /usr/mysql-test \
+        /usr/sql-bench
 
 COPY rootfs /
+
