@@ -14,9 +14,9 @@ datadir = {{DATA_PATH}}
 character-set-server = {{DB_CHARACTER_SET}}
 collation-server = {{DB_COLLATION}}
 skip-name-resolve
-log_error = {{LOG_PATH}}/{{LOG_FILE_ERROR}}
+log_error = {{LOG_ERROR_PATH}}
 log_warnings = {{LOG_LEVEL}}
-general_log = 0
-general_log_file = {{LOG_PATH}}/{{LOG_FILE_GENERAL_QUERY}}
-slow_query_log = 0
-slow_query_log_file = {{LOG_PATH}}/{{LOG_FILE_SLOW_QUERY}}
+general_log = {{ENABLE_LOG_GENERAL_QUERY}}
+general_log_file = {{GENERAL_LOG_PATH}}
+slow_query_log = {{ENABLE_LOG_SLOW_QUERY}}
+slow_query_log_file = {{SLOW_QUERY_LOG_PATH}}
