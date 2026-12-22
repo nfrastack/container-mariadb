@@ -18,7 +18,7 @@ LABEL \
         org.opencontainers.image.licenses="MIT"
 
 ARG \
-    MARIADB_VERSION="12.3.4" \
+    MARIADB_VERSION="13.1.2" \
     MARIADB_REPO_URL="https://github.com/mariadb/server" \
     MYSQLTUNER_REPO_URL="https://github.com/major/MySQLTuner-perl" \
     MYSQLTUNER_VERSION="v2.9.2" \
@@ -34,6 +34,8 @@ ENV \
 
 EXPOSE 3306
 
+COPY plugins /usr/src/plugins
+
 RUN echo "" && \
     set -a && \
     eval "$(nfx info)" && \
@@ -42,6 +44,12 @@ RUN echo "" && \
                 container/CONTAINER_ENABLE_LOGROTATE=TRUE \
             " && \
     nfx build log image && \
+    nfx package build go buildtime && \
+    mkdir -p /container/nfx/plugins/mariadb && \
+    cd /usr/src/plugins/mariadb-schema-upgrade && \
+    CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /container/nfx/plugins/mariadb/schema-upgrade . && \
+    cd / && \
+    rm -rf /usr/local/go /usr/local/bin/go /root/go /root/.cache/go-build && \
     MARIADB_BUILD_DEPS_ALPINE=" \
                                 alpine-sdk \
                                 asciidoc \

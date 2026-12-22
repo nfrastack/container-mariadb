@@ -1,8 +1,8 @@
-## 12.3-6.0.0 2026-12-22 <code at nfrastack dot com>
+## 13.1-6.0.0pre 2026-12-22 <code at nfrastack dot com>
 
    ### Added
       - NFX
-      - MariaDB 12.3.4
+      - MariaDB 13.1.2
 
 ## 12.3-5.1.5 2026-09-15 <code at nfrastack dot com>
 

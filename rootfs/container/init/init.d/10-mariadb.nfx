@@ -110,7 +110,7 @@ on-fail = exit
 [if:file:${CONFIG_PATH%/}/${CONFIG_FILE}=missing]
 [step.profile-blank]
 op = install
-src = /container/data/mariadb/blank.cnf
+src = /container/data/mariadb/core.cnf
 dest = ${CONFIG_PATH%/}/${CONFIG_FILE}
 owner = mariadb:mariadb
 mode = 0644
@@ -179,6 +179,12 @@ op = render_template
 src = /container/data/mariadb/core.cnf
 dest = ${CONFIG_PATH%/}/00-core.cnf
 vars = SOCKET_PATH,SOCKET_FILE,LISTEN_PORT,DATA_PATH,DB_CHARACTER_SET,DB_COLLATION,LOG_ERROR_PATH,LOG_LEVEL,ENABLE_LOG_GENERAL_QUERY,GENERAL_LOG_PATH,ENABLE_LOG_SLOW_QUERY,SLOW_QUERY_LOG_PATH
+on-fail = exit
+
+[step.schema-upgrade]
+op = exec
+command = nfx mariadb schema-upgrade
+timeout = 300s
 on-fail = exit
 
 [if:file:${DATA_PATH%/}/mysql=missing]
@@ -275,15 +281,6 @@ on-fail = warn
 [step.root-cleanup]
 op = remove
 path = /run/mariadb/init-root.sql
-on-fail = warn
-
-[if:file:${DATA_PATH%/}/.version=missing]
-[step.version-stamp]
-op = write_file
-file = ${DATA_PATH%/}/.version
-owner = mariadb:mariadb
-mode = 0644
-text = ${MARIADB_VERSION} first installed
 on-fail = warn
 
 [step.map-secrets-range]

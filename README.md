@@ -56,11 +56,11 @@ Image tag syntax is:
 `<image>:<branch>-<optional tag>-<optional_distribution>_<optional_distribution_variant>`
 
 Example:
-`ghcr.io/nfrastack/container-mariadb:12.3` or optionally
+`ghcr.io/nfrastack/container-mariadb:13.1` or optionally
 
-`ghcr.io/nfrastack/container-mariadb:12.3-1.0` or optionally
+`ghcr.io/nfrastack/container-mariadb:13.1-1.0` or optionally
 
-`ghcr.io/nfrastack/container-mariadb:12.3-1.0-alpine` or optinally
+`ghcr.io/nfrastack/container-mariadb:13.1-1.0-alpine` or optinally
 
 
 - The `branch` will relate to the MAJOR eg `12` and MINOR `.3` release.
