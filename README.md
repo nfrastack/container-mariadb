@@ -34,6 +34,7 @@ This repository will build a container image for (https://mariadb.org). A relati
 - [Maintenance](#maintenance)
   - [Shell Access](#shell-access)
 - [Support & Maintenance](#support--maintenance)
+- [Security](#security)
 - [License](#license)
 
 ## Installation
@@ -228,6 +229,12 @@ This image comes with [Mysql Tuner](https://github.com/major/MySQLTuner-perl). S
 ## References
 
 * https://mariadb.org
+
+## Security
+
+Do not report security issues in the public issue tracker. See
+[SECURITY.md](SECURITY.md) for the private reporting channels, what is in
+scope, and our disclosure policy.
 
 ## License
 
