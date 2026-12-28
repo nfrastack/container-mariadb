@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: © 2026 Nfrastack <code@nfrastack.com>
+#
+# SPDX-License-Identifier: MIT
+
+[init]
+name = 10-mariadb
+manifest_version = 1
+run = sequential
+
+[step.bootstrap_filesystem]
+op = call
+func = mariadb_bootstrap_filesystem
+on-fail = exit
+
+[step.bootstrap_variables]
+op = call
+func = mariadb_bootstrap_variables
+on-fail = exit
+
+[step.configure_daemon]
+op = call
+func = mariadb_configure_daemon
+on-fail = exit
+
+[step.configure_log_mirror]
+op = call
+func = mariadb_configure_log_mirror
+on-fail = warn
+
+[step.initialize_engine]
+op = call
+func = mariadb_initialize_engine
+on-fail = exit
+
+[step.create_databases]
+op = call
+func = mariadb_create_databases
+on-fail = exit
+
+[step.restore_databases]
+op = call
+func = mariadb_restore_databases
+on-fail = exit
+
+[step.configure_monitoring]
+op = call
+func = mariadb_configure_monitoring
+on-fail = exit
