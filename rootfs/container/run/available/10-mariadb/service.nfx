@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: © 2026 Nfrastack <code@nfrastack.com>
+#
+# SPDX-License-Identifier: MIT
+
+[service]
+manifest_version = 1
+command = mariadbd
+args = ${MARIADBD_ARGS} --console
+user = mariadb
+name = mariadb
+version_from = exec:mariadbd --version
+version_match = ([0-9]+\.[0-9]+\.[0-9]+)
+
+[restart]
+restarts = 0
+forever = true
+fatal-exits =
+on-fatal-message = MariaDB stopped unexpectedly - check the config and container logs
+
+[log]
+type = ${LOG_TYPE,,}
+path = ${LOG_PATH%/}/${LOG_FILE_ERROR}
+prefix = [mariadb]
+timestamp_file =
+prefix_file =
+strip_prefix_echo = ^\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2}:\d{2}\s+\d+\s+
+lines_head = 1
+lines_tail = 1

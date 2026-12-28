@@ -10,7 +10,7 @@ This repository will build a container image for (https://mariadb.org). A relati
 * Allows restoration of previously performed backup into database once or repeatedly
 * Automatic Table/DB Upgrade support if MariaDB version has changed
 * Includes MySQL Tuner inside image to optimize your configuration
-* Logging with automatic rotation
+* Managed logging: file logs with automatic rotation, optional console mirror, and bounded startup/shutdown log echo
 * Zabbix Monitoring for metrics
 
 ## Maintainer
@@ -34,6 +34,7 @@ This repository will build a container image for (https://mariadb.org). A relati
 - [Maintenance](#maintenance)
   - [Shell Access](#shell-access)
 - [Support & Maintenance](#support--maintenance)
+- [Security](#security)
 - [License](#license)
 
 ## Installation
@@ -56,14 +57,14 @@ Image tag syntax is:
 `<image>:<branch>-<optional tag>-<optional_distribution>_<optional_distribution_variant>`
 
 Example:
-`ghcr.io/nfrastack/container-mariadb:12.3` or optionally
+`ghcr.io/nfrastack/container-mariadb:11.8` or optionally
 
-`ghcr.io/nfrastack/container-mariadb:12.3-1.0` or optionally
+`ghcr.io/nfrastack/container-mariadb:11.8-1.0` or optionally
 
-`ghcr.io/nfrastack/container-mariadb:12.3-1.0-alpine` or optinally
+`ghcr.io/nfrastack/container-mariadb:11.8-1.0-alpine` or optinally
 
 
-- The `branch` will relate to the MAJOR eg `12` and MINOR `.3` release.
+- The `branch` will relate to the MAJOR eg `11` and MINOR `.8` release.
 - An optional `tag` may exist that matches the [CHANGELOG](CHANGELOG.md) - These are the safest
 - If it is built for multiple distributions there may exist a value of `alpine` or `debian`
 - If there are multiple distribution variations it may include a version - see the registry for availability
@@ -72,7 +73,14 @@ Have a look at the container registries and see what tags are available.
 
 #### Multi-Architecture Support
 
-Images are built for `amd64` by default, with optional support for `arm64` and other architectures.
+Images are built for `amd64` and `arm64`.
+
+#### Rootless Support
+
+Images run rootless two ways: With a user namespace (rootless Podman, Docker userns-remap) everything works as-is. With `--user UID:GID`, use GID `0` (eg `--user $(id -u):0`) so group writable paths stay accessible. User/Group setup is skipped automatically since you are already that UID. See [base image docs](https://github.com/nfrastack/container-base#running-as-rootless) for details.
+
+Running as root (default)? Set `-e CONTAINER_USER_MARIADB=UID` (see [Users and Groups](#users-and-groups)) to match your host UID so bindmounted files come out owned correctly.
+
 
 ### Quick Start
 
@@ -184,13 +192,25 @@ This image can import SQL dumps into databases created during initialization usi
 
 | Parameter                  | Description                                                  | Default          |
 | -------------------------- | ------------------------------------------------------------ | ---------------- |
+| `LOG_TYPE`                 | Log sink: `FILE`, `CONSOLE`, `BOTH` or `NONE`                | `FILE`           |
+| `LOG_PATH`                 | Log Files Path                                               | `/logs/`         |
 | `ENABLE_LOG_ERROR`         | Enable Error Logging                                         | `TRUE`           |
 | `ENABLE_LOG_GENERAL_QUERY` | Log all connections and queries to server (performance hit!) | `FALSE`          |
-| `ENABLE_SLOW_QUERY_LOG`    | Log all slow queries                                         | `FALSE`          |
+| `ENABLE_LOG_SLOW_QUERY`    | Log all slow queries                                         | `FALSE`          |
 | `LOG_LEVEL`                | Log Level for warnings `0` to `9`                            | `2`              |
 | `LOG_FILE_ERROR`           | Error Log File Name                                          | `error.log`      |
 | `LOG_FILE_GENERAL_QUERY`   | General Query Log File name                                  | `general.log`    |
-| `LOG_FILE_SLOW_QUERY`      | Slow Query Log File Name                                     | `slow_query.log` |
+| `LOG_FILE_SLOW_QUERY`      | Slow Query Log File Name                                     | `slowqueries.log` |
+| `LOG_HEAD_LINES`           | Console lines echoed when the daemon starts | `15`           |
+| `LOG_TAIL_LINES`           | Console lines echoed when the daemon exits  | `15`             |
+
+#### How logging is wired
+
+The MariaDB **error log flows through nfx**: the rendered config does not set `log_error` for the supervised server, so `mariadbd --console` emits errors to stderr and the nfx service wrapper owns the sink. In `FILE`/`BOTH` mode nfx writes `${LOG_PATH}/${LOG_FILE_ERROR}` and init registers it with `nfx log rotate` (copy-truncate against the base daily policy - keep 3 compressed copies). The file keeps MariaDB's native timestamp/format (no nfx prefix) so the bundled fluent-bit `mariadb-error` parser still matches; console lines carry the `[mariadb]` prefix. Temporary servers used during init pass an explicit `--log-error` to the same file.
+
+- **Startup/shutdown visibility:** even in the default `FILE` mode, nfx echoes the first `LOG_HEAD_LINES` lines after start and the last `LOG_TAIL_LINES` lines when the daemon exits (clean stop, crash or restart) to `docker logs`, through the same prefix/timestamp pipeline. Set either to `0` to disable. Init phase progress (data directory init, credential/database/restore/monitoring steps) is logged as notices; the `nfx wait socket` progress lines are silenced on success and only dumped if a step fails.
+- **`LOG_TYPE=CONSOLE` / `BOTH`:** error lines stream to `docker logs` live via the main service (`[mariadb]` prefix); `BOTH` also keeps the file.
+- **General and slow query logs** stay MariaDB-native files (off by default because they are IO heavy). When enabled, init registers their rotation and the `11-mariadb-logs` mirror service tails **only those files** to `docker logs` with a `[logs]` prefix in `CONSOLE`/`BOTH` mode. The mirror ships with a `down` marker that init removes only when a general/slow stream is enabled and the type is `CONSOLE`/`BOTH`; error lines are not mirrored (they already arrive via the main service) so nothing is duplicated.
 
 ## Users and Groups
 
@@ -228,6 +248,10 @@ This image comes with [Mysql Tuner](https://github.com/major/MySQLTuner-perl). S
 ## References
 
 * https://mariadb.org
+
+## Security
+
+Do not report security issues in the public issue tracker. See [SECURITY.md](SECURITY.md) for the private reporting channels, what is in scope, and our disclosure policy.
 
 ## License
 
