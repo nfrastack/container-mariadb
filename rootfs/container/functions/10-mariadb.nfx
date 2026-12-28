@@ -1,0 +1,940 @@
+# SPDX-FileCopyrightText: © 2026 Nfrastack <code@nfrastack.com>
+#
+# SPDX-License-Identifier: MIT
+
+[func.mariadb_bootstrap_filesystem]
+
+[func.mariadb_bootstrap_filesystem.body.dirs]
+op = create_folder
+path = ${CONFIG_PATH},${DATA_PATH},${SOCKET_PATH},${LOG_PATH},${CERT_PATH}
+owner = mariadb:mariadb
+mode = 770
+on-fail = exit
+
+[func.mariadb_bootstrap_filesystem.body.datadir-link]
+[if:DATA_PATH!=/var/lib/mariadb]
+[if:file:/var/lib/mariadb=missing]
+op = symlink
+src = ${DATA_PATH%/}
+dest = /var/lib/mariadb
+on-fail = exit
+
+[func.mariadb_bootstrap_variables]
+
+[func.mariadb_bootstrap_variables.body.load-secrets]
+op = transform_var
+from = file
+vars = MYSQL_DATABASE,MYSQL_PASSWORD,MYSQL_ROOT_PASSWORD,MYSQL_USER,MARIADB_DATABASE,MARIADB_PASSWORD,MARIADB_ROOT_PASSWORD,MARIADB_USER,ROOT_PASS
+on-fail = exit
+
+[func.mariadb_bootstrap_variables.body.discover-db-file-pointers]
+op = loop
+from = scan:^DB[0-9]{2}_(NAME|USER|PASS|RESTORE_FILE)_FILE$
+item = DBF
+
+[func.mariadb_bootstrap_variables.body.discover-db-file-pointers.body.set-base]
+op = env
+set = _N=${DBF%%_FILE}
+
+[func.mariadb_bootstrap_variables.body.discover-db-file-pointers.body.load]
+op = transform_var
+from = file
+vars = ${_N}
+
+[func.mariadb_bootstrap_variables.body.discover-db-secret-files]
+op = loop
+from = files:/run/secrets/DB[0-9][0-9]_*
+item = SP
+
+[func.mariadb_bootstrap_variables.body.discover-db-secret-files.body.set-base]
+op = env
+set = _N=${SP##*/}
+
+[func.mariadb_bootstrap_variables.body.discover-db-secret-files.body.load]
+op = transform_var
+from = file
+vars = ${_N}
+
+[func.mariadb_bootstrap_variables.body.alias-root]
+[if:MYSQL_ROOT_PASSWORD!=]
+op = env
+set = ROOT_PASS=${MYSQL_ROOT_PASSWORD}
+
+[func.mariadb_bootstrap_variables.body.alias-root-mariadb]
+[if:MARIADB_ROOT_PASSWORD!=]
+op = env
+set = ROOT_PASS=${MARIADB_ROOT_PASSWORD}
+
+[func.mariadb_bootstrap_variables.body.mysql-pwd]
+op = env
+set = MYSQL_PWD=${ROOT_PASS}
+
+[func.mariadb_bootstrap_variables.body.alias-db]
+[if:MYSQL_DATABASE!=]
+op = env
+set = DB_NAME=${MYSQL_DATABASE}
+
+[func.mariadb_bootstrap_variables.body.alias-db-mariadb]
+[if:MARIADB_DATABASE!=]
+op = env
+set = DB_NAME=${MARIADB_DATABASE}
+
+[func.mariadb_bootstrap_variables.body.alias-user]
+[if:MYSQL_USER!=]
+op = env
+set = DB_USER=${MYSQL_USER}
+
+[func.mariadb_bootstrap_variables.body.alias-user-mariadb]
+[if:MARIADB_USER!=]
+op = env
+set = DB_USER=${MARIADB_USER}
+
+[func.mariadb_bootstrap_variables.body.alias-pass]
+[if:MYSQL_PASSWORD!=]
+op = env
+set = DB_PASS=${MYSQL_PASSWORD}
+
+[func.mariadb_bootstrap_variables.body.alias-pass-mariadb]
+[if:MARIADB_PASSWORD!=]
+op = env
+set = DB_PASS=${MARIADB_PASSWORD}
+
+[func.mariadb_bootstrap_variables.body.promote-db]
+[if:DB_NAME!=]
+[if:DB01_NAME=]
+op = env
+set = DB01_NAME=${DB_NAME}
+
+[func.mariadb_bootstrap_variables.body.promote-user]
+[if:DB_USER!=]
+[if:DB01_USER=]
+op = env
+set = DB01_USER=${DB_USER}
+
+[func.mariadb_bootstrap_variables.body.promote-pass]
+[if:DB_PASS!=]
+[if:DB01_PASS=]
+op = env
+set = DB01_PASS=${DB_PASS}
+
+[func.mariadb_configure_daemon]
+
+[func.mariadb_configure_daemon.body.normalize-socket-path]
+op = env
+set = SOCKET_PATH=${SOCKET_PATH%/}
+on-fail = exit
+
+[func.mariadb_configure_daemon.body.render-mycnf]
+op = write_file
+file = /etc/my.cnf
+owner = root:mariadb
+mode = 0644
+text = !includedir ${CONFIG_PATH%/}/
+on-fail = exit
+
+[func.mariadb_configure_daemon.body.install-core]
+[if:file:${CONFIG_PATH%/}/00-core.cnf=missing]
+op = install
+src = /container/data/mariadb/core.cnf
+dest = ${CONFIG_PATH%/}/00-core.cnf
+owner = mariadb:mariadb
+mode = 0644
+on-fail = exit
+
+[func.mariadb_configure_daemon.body.profile-standard]
+[if:CONFIG_PROFILE=standard]
+[if:file:${CONFIG_PATH%/}/${CONFIG_FILE}=missing]
+op = install
+src = /container/data/mariadb/standard.cnf
+dest = ${CONFIG_PATH%/}/${CONFIG_FILE}
+owner = mariadb:mariadb
+mode = 0644
+on-fail = exit
+
+[func.mariadb_configure_daemon.body.profile-default]
+[if:CONFIG_PROFILE!=blank]
+[if:CONFIG_PROFILE!=none]
+[if:CONFIG_PROFILE!=false]
+[if:CONFIG_PROFILE!=standard]
+[if:file:${CONFIG_PATH%/}/${CONFIG_FILE}=missing]
+op = install
+src = /container/data/mariadb/default.cnf
+dest = ${CONFIG_PATH%/}/${CONFIG_FILE}
+owner = mariadb:mariadb
+mode = 0644
+on-fail = exit
+
+[func.mariadb_configure_daemon.body.log-defaults]
+op = env
+set = LOG_ERROR_PATH=/dev/null
+set = GENERAL_LOG_PATH=/dev/null
+set = SLOW_QUERY_LOG_PATH=/dev/null
+
+[func.mariadb_configure_daemon.body.log-flags]
+op = transform_var
+from = bool
+as = onezero
+vars = ENABLE_LOG_GENERAL_QUERY,ENABLE_LOG_SLOW_QUERY
+on-fail = exit
+
+[func.mariadb_configure_daemon.body.log-error-path]
+[if:ENABLE_LOG_ERROR=true]
+op = env
+set = LOG_ERROR_PATH=${LOG_PATH%/}/${LOG_FILE_ERROR}
+
+[func.mariadb_configure_daemon.body.log-general-path]
+[if:ENABLE_LOG_GENERAL_QUERY=1]
+op = env
+set = GENERAL_LOG_PATH=${LOG_PATH%/}/${LOG_FILE_GENERAL_QUERY}
+
+[func.mariadb_configure_daemon.body.log-slow-path]
+[if:ENABLE_LOG_SLOW_QUERY=1]
+op = env
+set = SLOW_QUERY_LOG_PATH=${LOG_PATH%/}/${LOG_FILE_SLOW_QUERY}
+
+[func.mariadb_configure_daemon.body.render-core]
+op = render_template
+src = /container/data/mariadb/core.cnf
+dest = ${CONFIG_PATH%/}/00-core.cnf
+vars = SOCKET_PATH,SOCKET_FILE,LISTEN_PORT,DATA_PATH,DB_CHARACTER_SET,DB_COLLATION,LOG_ERROR_PATH,LOG_LEVEL,ENABLE_LOG_GENERAL_QUERY,GENERAL_LOG_PATH,ENABLE_LOG_SLOW_QUERY,SLOW_QUERY_LOG_PATH
+on-fail = exit
+
+[func.mariadb_configure_daemon.body.rotate-register-error]
+[if:ENABLE_LOG_ERROR=true]
+op = exec
+command = nfx log rotate --register --name mariadb-error --path ${LOG_PATH%/}/${LOG_FILE_ERROR} --user mariadb --group mariadb --parser mariadb-error --force-overwrite
+on-fail = warn
+
+[func.mariadb_configure_daemon.body.rotate-register-general]
+[if:ENABLE_LOG_GENERAL_QUERY=1]
+op = exec
+command = nfx log rotate --register --name mariadb-generalquery --path ${LOG_PATH%/}/${LOG_FILE_GENERAL_QUERY} --user mariadb --group mariadb --force-overwrite
+on-fail = warn
+
+[func.mariadb_configure_daemon.body.rotate-register-slow]
+[if:ENABLE_LOG_SLOW_QUERY=1]
+op = exec
+command = nfx log rotate --register --name mariadb-slowquery --path ${LOG_PATH%/}/${LOG_FILE_SLOW_QUERY} --user mariadb --group mariadb --force-overwrite
+on-fail = warn
+
+[func.mariadb_initialize_engine]
+
+[func.mariadb_initialize_engine.body.schema-upgrade]
+op = exec
+quiet = true
+command = nfx mariadb schema-upgrade
+timeout = 300s
+on-fail = exit
+
+[func.mariadb_initialize_engine.body.fresh-notice]
+[if:file:${DATA_PATH%/}/mysql=missing]
+op = message
+level = warn
+text = Data directory ${DATA_PATH%/} is not initialized - creating system tables and initial databases
+
+[func.mariadb_initialize_engine.body.init-db]
+[if:file:${DATA_PATH%/}/mysql=missing]
+op = exec
+quiet = true
+run-as = mariadb
+command = nfx mariadb install-db
+timeout = 300s
+on-fail = exit
+
+[func.mariadb_initialize_engine.body.require-root]
+[if:file:${DATA_PATH%/}/mysql=missing]
+op = require
+var = ROOT_PASS
+message = ROOT_PASS is required for fresh MariaDB installs (set a root password)
+on-fail = exit
+
+[func.mariadb_initialize_engine.body.root-sql]
+[if:ROOT_PASS!=]
+[if:file:${DATA_PATH%/}/mysql=missing]
+[if:INIT_FILE=]
+op = write_file
+file = /run/mariadb/init-root.sql
+owner = mariadb:mariadb
+text = USE mysql;
+text = DELETE FROM mysql.user WHERE User='';
+text = FLUSH PRIVILEGES;
+text = GRANT ALL ON *.* TO 'root'@'%' identified by '${ROOT_PASS}' WITH GRANT OPTION;
+text = GRANT ALL ON *.* TO 'root'@'127.0.0.1' identified by '${ROOT_PASS}' WITH GRANT OPTION;
+text = GRANT ALL ON *.* TO 'root'@'localhost' identified by '${ROOT_PASS}' WITH GRANT OPTION;
+text = SET PASSWORD FOR 'root'@'127.0.0.1'=PASSWORD('${ROOT_PASS}');
+text = SET PASSWORD FOR 'root'@'localhost'=PASSWORD('${ROOT_PASS}');
+text = SET PASSWORD FOR 'root'@'%'=PASSWORD('${ROOT_PASS}');
+text = DROP DATABASE IF EXISTS test;
+on-fail = exit
+
+[func.mariadb_initialize_engine.body.root-bootstrap]
+[if:ROOT_PASS!=]
+[if:file:${DATA_PATH%/}/mysql=missing]
+[if:INIT_FILE=]
+op = exec
+quiet = true
+run-as = mariadb
+command = mariadbd --bootstrap --skip-name-resolve --skip-networking=on --user=mariadb
+stdin = /run/mariadb/init-root.sql
+timeout = 120s
+on-fail = exit
+
+[func.mariadb_initialize_engine.body.import-copy]
+[if:ROOT_PASS!=]
+[if:file:${DATA_PATH%/}/mysql=missing]
+[if:INIT_FILE!=]
+op = install
+src = ${INIT_FILE}
+dest = /run/mariadb/init-import.sql
+owner = mariadb:mariadb
+mode = 0600
+on-fail = exit
+
+[func.mariadb_initialize_engine.body.import-bootstrap]
+[if:ROOT_PASS!=]
+[if:file:${DATA_PATH%/}/mysql=missing]
+[if:INIT_FILE!=]
+op = exec
+quiet = true
+run-as = mariadb
+command = mariadbd --bootstrap --skip-name-resolve --skip-networking=on --user=mariadb
+stdin = /run/mariadb/init-import.sql
+timeout = 120s
+on-fail = exit
+
+[func.mariadb_initialize_engine.body.rotate-notice]
+[if:ROOT_PASS!=]
+[if:file:${DATA_PATH%/}/mysql=exists]
+op = message
+level = notice
+text = Applying root credentials to existing data directory via temporary server
+
+[func.mariadb_initialize_engine.body.rotate-sql]
+[if:ROOT_PASS!=]
+[if:file:${DATA_PATH%/}/mysql=exists]
+op = write_file
+file = /run/mariadb/rotate-root.sql
+owner = mariadb:mariadb
+text = FLUSH PRIVILEGES;
+text = ALTER USER 'root'@'localhost' IDENTIFIED BY '${ROOT_PASS}';
+text = ALTER USER 'root'@'127.0.0.1' IDENTIFIED BY '${ROOT_PASS}';
+text = ALTER USER 'root'@'%' IDENTIFIED BY '${ROOT_PASS}';
+on-fail = exit
+
+[func.mariadb_initialize_engine.body.rotate-temp-start]
+[if:ROOT_PASS!=]
+[if:file:${DATA_PATH%/}/mysql=exists]
+op = exec
+quiet = true
+run-as = mariadb
+background = true
+command = mariadbd --defaults-file=/etc/my.cnf --skip-name-resolve --skip-networking=on --skip-grant-tables --user=mariadb --log-error=${LOG_ERROR_PATH}
+timeout = 30s
+on-fail = exit
+
+[func.mariadb_initialize_engine.body.rotate-temp-wait]
+[if:ROOT_PASS!=]
+[if:file:${DATA_PATH%/}/mysql=exists]
+op = exec
+quiet = true
+command = nfx wait socket ${SOCKET_PATH%/}/${SOCKET_FILE}
+timeout = 60s
+on-fail = exit
+
+[func.mariadb_initialize_engine.body.rotate-apply]
+[if:ROOT_PASS!=]
+[if:file:${DATA_PATH%/}/mysql=exists]
+op = exec
+quiet = true
+run-as = mariadb
+command = mariadb --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot -e "source /run/mariadb/rotate-root.sql"
+timeout = 120s
+on-fail = exit
+
+[func.mariadb_initialize_engine.body.rotate-pwd]
+[if:ROOT_PASS!=]
+[if:file:${DATA_PATH%/}/mysql=exists]
+op = env
+set = MYSQL_PWD=${ROOT_PASS}
+
+[func.mariadb_initialize_engine.body.rotate-stop]
+[if:ROOT_PASS!=]
+[if:file:${DATA_PATH%/}/mysql=exists]
+op = exec
+quiet = true
+run-as = mariadb
+command = mariadb-admin --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot shutdown
+timeout = 60s
+on-fail = warn
+
+[func.mariadb_initialize_engine.body.rotate-cleanup]
+[if:ROOT_PASS!=]
+[if:file:${DATA_PATH%/}/mysql=exists]
+op = remove
+path = /run/mariadb/rotate-root.sql
+on-fail = warn
+
+[func.mariadb_initialize_engine.body.root-cleanup]
+[if:ROOT_PASS!=]
+[if:file:${DATA_PATH%/}/mysql=missing]
+op = remove
+path = /run/mariadb/init-root.sql,/run/mariadb/init-import.sql
+on-fail = warn
+
+[func.mariadb_control_server]
+
+[func.mariadb_control_server.body.start]
+op = exec
+run-as = mariadb
+background = true
+command = mariadbd --defaults-file=/etc/my.cnf --skip-name-resolve --skip-networking=on --user=mariadb --log-error=${LOG_ERROR_PATH}
+timeout = 30s
+on-fail = exit
+
+[func.mariadb_control_server.body.wait]
+op = exec
+command = nfx wait socket ${SOCKET_PATH%/}/${SOCKET_FILE}
+timeout = 60s
+on-fail = exit
+
+[func.mariadb_control_server.body.stop]
+op = exec
+run-as = mariadb
+command = mariadb-admin --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot shutdown
+timeout = 60s
+on-fail = warn
+
+[func.mariadb_create_databases]
+
+
+[func.mariadb_create_databases.body.alias-single-db]
+[if:CREATE_DB=true]
+op = env
+set = SINGLE_DB=${DB_NAME}
+
+[func.mariadb_create_databases.body.create-header]
+[if:CREATE_DB=true]
+op = write_file
+file = /run/mariadb/init-create.sql
+owner = mariadb:mariadb
+mode = 0600
+text = USE mysql;
+on-fail = exit
+
+[func.mariadb_create_databases.body.mdb-q0]
+[if:CREATE_DB=true]
+op = touch
+file = /run/mariadb/create-dbs.list
+
+[func.mariadb_create_databases.body.mdb-q1]
+[if:CREATE_DB=true]
+op = loop
+from = scan:^DB[0-9]{2}_NAME$
+item = CDBN
+
+[func.mariadb_create_databases.body.mdb-q1.body.ns]
+op = env
+set = _P=${CDBN%%_NAME}
+
+[func.mariadb_create_databases.body.mdb-q1.body.queue-missing]
+[if:file:${DATA_PATH%/}/${${_P}_NAME}=missing]
+op = write_file
+file = /run/mariadb/create-dbs.list
+append = true
+text = ${CDBN}
+
+[func.mariadb_create_databases.body.mdb-q1.body.queue-flag]
+[if:file:${DATA_PATH%/}/${${_P}_NAME}=missing]
+op = env
+set = CREATE_WORK=true
+
+[func.mariadb_create_databases.body.mdb-q2]
+[if:CREATE_DB=true]
+op = loop
+from = lines:/run/mariadb/create-dbs.list
+item = NDB
+
+[func.mariadb_create_databases.body.mdb-q2.body.ns]
+op = env
+set = _P=${NDB%%_NAME}
+
+[func.mariadb_create_databases.body.mdb-q2.body.grants]
+op = write_file
+file = /run/mariadb/init-create.sql
+append = true
+text = CREATE DATABASE IF NOT EXISTS `${${_P}_NAME}` CHARACTER SET ${DB_CHARACTER_SET} COLLATE ${DB_COLLATION};
+
+[func.mariadb_create_databases.body.mdb-q2.body.grants-user]
+[if:${_P}_USER!=]
+[if:${_P}_PASS!=]
+op = write_file
+file = /run/mariadb/init-create.sql
+append = true
+text = GRANT ALL ON `${${_P}_NAME}`.* TO '${${_P}_USER}'@'%' IDENTIFIED BY '${${_P}_PASS}';
+
+[func.mariadb_create_databases.body.mdb-q2.body.grants-local]
+[if:${_P}_USER!=]
+[if:${_P}_PASS!=]
+op = write_file
+file = /run/mariadb/init-create.sql
+append = true
+text = GRANT ALL ON `${${_P}_NAME}`.* TO '${${_P}_USER}'@'127.0.0.1' IDENTIFIED BY '${${_P}_PASS}';
+text = GRANT ALL ON `${${_P}_NAME}`.* TO '${${_P}_USER}'@'localhost' IDENTIFIED BY '${${_P}_PASS}';
+text = FLUSH PRIVILEGES;
+
+[func.mariadb_create_databases.body.work-notice]
+[if:CREATE_DB=true]
+[if:CREATE_WORK=true]
+op = message
+level = notice
+text = Creating missing databases and applying grants via temporary server
+
+[func.mariadb_create_databases.body.skip-notice]
+[if:CREATE_DB=true]
+[if:CREATE_WORK!=true]
+op = message
+level = debug
+text = All configured databases already exist - skipping temporary server
+
+[func.mariadb_create_databases.body.create-temp-start]
+[if:CREATE_DB=true]
+[if:CREATE_WORK=true]
+op = exec
+quiet = true
+run-as = mariadb
+background = true
+command = mariadbd --defaults-file=/etc/my.cnf --skip-name-resolve --skip-networking=on --user=mariadb --log-error=${LOG_ERROR_PATH}
+timeout = 30s
+on-fail = exit
+
+[func.mariadb_create_databases.body.create-temp-wait]
+[if:CREATE_DB=true]
+[if:CREATE_WORK=true]
+op = exec
+quiet = true
+command = nfx wait socket ${SOCKET_PATH%/}/${SOCKET_FILE}
+timeout = 60s
+on-fail = exit
+
+[func.mariadb_create_databases.body.create-sql-exec]
+[if:CREATE_DB=true]
+[if:CREATE_WORK=true]
+op = exec
+quiet = true
+run-as = mariadb
+command = mariadb --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot -e "source /run/mariadb/init-create.sql"
+timeout = 120s
+on-fail = exit
+
+[func.mariadb_create_databases.body.create-temp-stop]
+[if:CREATE_DB=true]
+[if:CREATE_WORK=true]
+op = exec
+quiet = true
+run-as = mariadb
+command = mariadb-admin --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot shutdown
+timeout = 60s
+on-fail = warn
+
+[func.mariadb_create_databases.body.create-cleanup]
+[if:CREATE_DB=true]
+op = remove
+path = /run/mariadb/init-create.sql,/run/mariadb/create-dbs.list
+on-fail = warn
+
+[func.mariadb_restore_databases]
+
+
+[func.mariadb_restore_databases.body.restore-loop]
+op = loop
+from = scan:^DB[0-9]{2}_RESTORE_FILE$
+item = RSTF
+
+[func.mariadb_restore_databases.body.restore-loop.body.ns]
+op = env
+set = _P=${RSTF%%_RESTORE_FILE}
+
+[func.mariadb_restore_databases.body.restore-loop.body.mode]
+op = env
+set = _RMODE=once
+
+[func.mariadb_restore_databases.body.restore-loop.body.mode-global]
+[if:RESTORE_MODE=always]
+op = env
+set = _RMODE=always
+
+[func.mariadb_restore_databases.body.restore-loop.body.mode-global-force]
+[if:RESTORE_MODE=force]
+op = env
+set = _RMODE=always
+
+[func.mariadb_restore_databases.body.restore-loop.body.mode-always]
+[if:${_P}_RESTORE_MODE=always]
+op = env
+set = _RMODE=always
+
+[func.mariadb_restore_databases.body.restore-loop.body.mode-force]
+[if:${_P}_RESTORE_MODE=force]
+op = env
+set = _RMODE=always
+
+[func.mariadb_restore_databases.body.restore-loop.body.check-name]
+[if:${_P}_NAME=]
+op = message
+level = error
+text = Restore file '${RSTF.VALUE}' has no matching DB name - set DBxx_NAME (skipping)
+
+[func.mariadb_restore_databases.body.restore-loop.body.check-file]
+[if:file:${RSTF.VALUE}=missing]
+op = message
+level = error
+text = Restore file '${RSTF.VALUE}' not found for database '${${_P}_NAME}' (skipping)
+
+[func.mariadb_restore_databases.body.restore-loop.body.temp-start-once]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:file:${DATA_PATH%/}/.restore_${${_P}_NAME}=missing]
+[if:_RMODE=once]
+op = exec
+run-as = mariadb
+background = true
+command = mariadbd --defaults-file=/etc/my.cnf --skip-name-resolve --skip-networking=on --user=mariadb --log-error=${LOG_ERROR_PATH}
+timeout = 30s
+on-fail = exit
+
+[func.mariadb_restore_databases.body.restore-loop.body.temp-wait-once]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:file:${DATA_PATH%/}/.restore_${${_P}_NAME}=missing]
+[if:_RMODE=once]
+op = exec
+quiet = true
+command = nfx wait socket ${SOCKET_PATH%/}/${SOCKET_FILE}
+timeout = 120s
+on-fail = exit
+
+[func.mariadb_restore_databases.body.restore-loop.body.create-db-once]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:file:${DATA_PATH%/}/.restore_${${_P}_NAME}=missing]
+[if:_RMODE=once]
+op = write_file
+file = /run/mariadb/init-restore-dbs.sql
+owner = mariadb:mariadb
+mode = 0640
+append = true
+text = CREATE DATABASE IF NOT EXISTS "${${_P}_NAME}" CHARACTER SET ${DB_CHARACTER_SET} COLLATE ${DB_COLLATION};
+on-fail = exit
+
+[func.mariadb_restore_databases.body.restore-loop.body.create-db-exec-once]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:file:${DATA_PATH%/}/.restore_${${_P}_NAME}=missing]
+[if:_RMODE=once]
+op = exec
+quiet = true
+run-as = mariadb
+command = mariadb --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot -e "source /run/mariadb/init-restore-dbs.sql"
+timeout = 60s
+on-fail = exit
+
+[func.mariadb_restore_databases.body.restore-loop.body.restore-notice-once]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:file:${DATA_PATH%/}/.restore_${${_P}_NAME}=missing]
+[if:_RMODE=once]
+op = message
+level = notice
+text = Restoring ${RSTF.VALUE} into database ${${_P}_NAME} (mode once)
+
+[func.mariadb_restore_databases.body.restore-loop.body.restore-sql-once]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:file:${DATA_PATH%/}/.restore_${${_P}_NAME}=missing]
+[if:_RMODE=once]
+op = exec
+quiet = true
+run-as = mariadb
+command = mariadb --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot ${${_P}_NAME} -e "source ${RSTF.VALUE}"
+timeout = 600s
+on-fail = exit
+
+[func.mariadb_restore_databases.body.restore-loop.body.temp-stop-once]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:file:${DATA_PATH%/}/.restore_${${_P}_NAME}=missing]
+[if:_RMODE=once]
+op = exec
+quiet = true
+run-as = mariadb
+command = mariadb-admin --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot shutdown
+timeout = 60s
+on-fail = warn
+
+[func.mariadb_restore_databases.body.restore-loop.body.mark-once]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:file:${DATA_PATH%/}/.restore_${${_P}_NAME}=missing]
+[if:_RMODE=once]
+op = touch
+file = ${DATA_PATH%/}/.restore_${${_P}_NAME}
+on-fail = warn
+
+[func.mariadb_restore_databases.body.restore-loop.body.temp-start-always]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:_RMODE=always]
+op = exec
+run-as = mariadb
+background = true
+command = mariadbd --defaults-file=/etc/my.cnf --skip-name-resolve --skip-networking=on --user=mariadb --log-error=${LOG_ERROR_PATH}
+timeout = 30s
+on-fail = exit
+
+[func.mariadb_restore_databases.body.restore-loop.body.temp-wait-always]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:_RMODE=always]
+op = exec
+quiet = true
+command = nfx wait socket ${SOCKET_PATH%/}/${SOCKET_FILE}
+timeout = 120s
+on-fail = exit
+
+[func.mariadb_restore_databases.body.restore-loop.body.create-db-always]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:_RMODE=always]
+op = write_file
+file = /run/mariadb/init-restore-dbs.sql
+owner = mariadb:mariadb
+mode = 0640
+append = true
+text = CREATE DATABASE IF NOT EXISTS "${${_P}_NAME}" CHARACTER SET ${DB_CHARACTER_SET} COLLATE ${DB_COLLATION};
+on-fail = exit
+
+[func.mariadb_restore_databases.body.restore-loop.body.create-db-exec-always]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:_RMODE=always]
+op = exec
+quiet = true
+run-as = mariadb
+command = mariadb --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot -e "source /run/mariadb/init-restore-dbs.sql"
+timeout = 60s
+on-fail = exit
+
+[func.mariadb_restore_databases.body.restore-loop.body.restore-notice-always]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:_RMODE=always]
+op = message
+level = warn
+text = Restoring ${RSTF.VALUE} into database ${${_P}_NAME} (mode always - overwrites on every start)
+
+[func.mariadb_restore_databases.body.restore-loop.body.restore-sql-always]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:_RMODE=always]
+op = exec
+quiet = true
+run-as = mariadb
+command = mariadb --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot ${${_P}_NAME} -e "source ${RSTF.VALUE}"
+timeout = 600s
+on-fail = exit
+
+[func.mariadb_restore_databases.body.restore-loop.body.temp-stop-always]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:_RMODE=always]
+op = exec
+quiet = true
+run-as = mariadb
+command = mariadb-admin --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot shutdown
+timeout = 60s
+on-fail = warn
+
+[func.mariadb_restore_databases.body.restore-loop.body.mark-always]
+[if:${_P}_NAME!=]
+[if:file:${RSTF.VALUE}=exists]
+[if:_RMODE=always]
+op = touch
+file = ${DATA_PATH%/}/.restore_${${_P}_NAME}
+on-fail = warn
+
+[func.mariadb_configure_monitoring]
+
+[func.mariadb_configure_monitoring.body.monitor-pass-gen]
+[if:CONTAINER_ENABLE_MONITORING=true]
+[if:CONTAINER_MONITORING_BACKEND=zabbix]
+[if:MONITOR_PASSWORD=]
+op = random
+var = MONITOR_PASSWORD
+kind = hex
+length = 32
+on-fail = warn
+
+[func.mariadb_configure_monitoring.body.monitoring-sql]
+[if:CONTAINER_ENABLE_MONITORING=true]
+[if:CONTAINER_MONITORING_BACKEND=zabbix]
+[if:MONITOR_PASSWORD!=]
+op = write_file
+file = /run/mariadb/init-monitor.sql
+owner = mariadb:mariadb
+mode = 0600
+text = USE mysql;
+text = DELETE FROM mysql.user WHERE User='zbx_monitor';
+text = FLUSH PRIVILEGES;
+text = CREATE USER 'zbx_monitor'@'%' IDENTIFIED BY '${MONITOR_PASSWORD}';
+text = CREATE USER 'zbx_monitor'@'127.0.0.1' IDENTIFIED BY '${MONITOR_PASSWORD}';
+text = CREATE USER 'zbx_monitor'@'localhost' IDENTIFIED BY '${MONITOR_PASSWORD}';
+text = FLUSH PRIVILEGES;
+text = GRANT REPLICATION CLIENT,PROCESS,SHOW DATABASES,SHOW VIEW ON *.* TO 'zbx_monitor'@'%';
+text = GRANT REPLICATION CLIENT,PROCESS,SHOW DATABASES,SHOW VIEW ON *.* TO 'zbx_monitor'@'127.0.0.1';
+text = GRANT REPLICATION CLIENT,PROCESS,SHOW DATABASES,SHOW VIEW ON *.* TO 'zbx_monitor'@'localhost';
+on-fail = exit
+
+[func.mariadb_configure_monitoring.body.monitoring-notice]
+[if:CONTAINER_ENABLE_MONITORING=true]
+[if:CONTAINER_MONITORING_BACKEND=zabbix]
+[if:MONITOR_PASSWORD!=]
+op = message
+level = notice
+text = Configuring Zabbix monitoring user via temporary server
+
+[func.mariadb_configure_monitoring.body.monitoring-temp-start]
+[if:CONTAINER_ENABLE_MONITORING=true]
+[if:CONTAINER_MONITORING_BACKEND=zabbix]
+[if:MONITOR_PASSWORD!=]
+op = exec
+quiet = true
+run-as = mariadb
+background = true
+command = mariadbd --defaults-file=/etc/my.cnf --skip-name-resolve --skip-networking=on --user=mariadb --log-error=${LOG_ERROR_PATH}
+timeout = 30s
+on-fail = exit
+
+[func.mariadb_configure_monitoring.body.monitoring-temp-wait]
+[if:CONTAINER_ENABLE_MONITORING=true]
+[if:CONTAINER_MONITORING_BACKEND=zabbix]
+[if:MONITOR_PASSWORD!=]
+op = exec
+quiet = true
+command = nfx wait socket ${SOCKET_PATH%/}/${SOCKET_FILE}
+timeout = 60s
+on-fail = exit
+
+[func.mariadb_configure_monitoring.body.monitoring-sql-exec]
+[if:CONTAINER_ENABLE_MONITORING=true]
+[if:CONTAINER_MONITORING_BACKEND=zabbix]
+[if:MONITOR_PASSWORD!=]
+op = exec
+quiet = true
+run-as = mariadb
+command = mariadb --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot -e "source /run/mariadb/init-monitor.sql"
+timeout = 120s
+on-fail = exit
+
+[func.mariadb_configure_monitoring.body.monitoring-temp-stop]
+[if:CONTAINER_ENABLE_MONITORING=true]
+[if:CONTAINER_MONITORING_BACKEND=zabbix]
+[if:MONITOR_PASSWORD!=]
+op = exec
+quiet = true
+run-as = mariadb
+command = mariadb-admin --socket=${SOCKET_PATH%/}/${SOCKET_FILE} -uroot shutdown
+timeout = 60s
+on-fail = warn
+
+[func.mariadb_configure_monitoring.body.monitoring-cleanup]
+[if:CONTAINER_ENABLE_MONITORING=true]
+[if:CONTAINER_MONITORING_BACKEND=zabbix]
+[if:MONITOR_PASSWORD!=]
+op = remove
+path = /run/mariadb/init-monitor.sql
+on-fail = warn
+
+[func.mariadb_configure_monitoring.body.monitoring-config]
+[if:CONTAINER_ENABLE_MONITORING=true]
+[if:CONTAINER_MONITORING_BACKEND=zabbix]
+[if:MONITOR_PASSWORD!=]
+op = write_file
+file = ${ZABBIX_CONFIG_PATH%/}/${ZABBIX_CONFIG_FILE}.d/nfrastack_mariadb.conf
+text = # Zabbix MariaDB Configuration - Automatically Generated
+text = # Find Companion Zabbix Server Templates at https://github.com/nfrastack/container-mariadb
+text = # Autoregister=mariadb
+text = [mysqld]
+text = Plugins.Mysql.Sessions.nfrastack.Uri=unix:${SOCKET_PATH%/}/${SOCKET_FILE}
+text = Plugins.Mysql.Sessions.nfrastack.User=zbx_monitor
+text = Plugins.Mysql.Sessions.nfrastack.Password=${MONITOR_PASSWORD}
+on-fail = warn
+
+[func.mariadb_configure_monitoring.body.monitoring-nopass]
+[if:CONTAINER_ENABLE_MONITORING=true]
+[if:CONTAINER_MONITORING_BACKEND=zabbix]
+[if:MONITOR_PASSWORD=]
+op = message
+level = warn
+text = Monitoring enabled but MONITOR_PASSWORD is empty - skipping Zabbix user setup (set MONITOR_PASSWORD to enable)
+
+[func.mariadb_configure_log_mirror]
+
+[func.mariadb_configure_log_mirror.body.args-base]
+op = write_file
+file = /container/state/nfx/mariadb-logs.args
+owner = root:root
+mode = 0600
+text = -f
+text = --poll
+text = 1s
+text = --prefix
+text = name
+on-fail = warn
+
+[func.mariadb_configure_log_mirror.body.args-general]
+[if:ENABLE_LOG_GENERAL_QUERY=1]
+op = write_file
+file = /container/state/nfx/mariadb-logs.args
+append = true
+text = ${LOG_PATH%/}/${LOG_FILE_GENERAL_QUERY}
+on-fail = warn
+
+[func.mariadb_configure_log_mirror.body.args-slow]
+[if:ENABLE_LOG_SLOW_QUERY=1]
+op = write_file
+file = /container/state/nfx/mariadb-logs.args
+append = true
+text = ${LOG_PATH%/}/${LOG_FILE_SLOW_QUERY}
+on-fail = warn
+
+[func.mariadb_configure_log_mirror.body.want-general]
+[if:ENABLE_LOG_GENERAL_QUERY=1]
+op = env
+set = MARIADB_LOG_MIRROR=1
+
+[func.mariadb_configure_log_mirror.body.want-slow]
+[if:ENABLE_LOG_SLOW_QUERY=1]
+op = env
+set = MARIADB_LOG_MIRROR=1
+
+[func.mariadb_configure_log_mirror.body.mirror-down]
+op = write_file
+file = /container/run/available/11-mariadb-logs/down
+owner = root:root
+mode = 0644
+text =
+on-fail = warn
+
+[func.mariadb_configure_log_mirror.body.enable-console]
+[if:${LOG_TYPE,,}=console]
+[if:MARIADB_LOG_MIRROR=1]
+op = remove
+path = /container/run/available/11-mariadb-logs/down
+on-fail = warn
+
+[func.mariadb_configure_log_mirror.body.enable-both]
+[if:${LOG_TYPE,,}=both]
+[if:MARIADB_LOG_MIRROR=1]
+op = remove
+path = /container/run/available/11-mariadb-logs/down
+on-fail = warn

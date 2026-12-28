@@ -1,3 +1,15 @@
+# build outputs
+/schema-upgrade
+/bin/
+/nfx/plugins/mariadb/schema-upgrade/schema-upgrade
+*.test
+*.out
+
+# direnv / nix
+.direnv/
+result
+result-*
+
+# existing
 /build-assets/*
 !/build-assets/.empty
-
